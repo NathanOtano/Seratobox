@@ -89,7 +89,8 @@ internal sealed class Library {
     static byte[] Crate(IEnumerable<byte[]> rows){
         return Record(w=>{Field(w,"vrsn","1.0/Serato ScratchLive Crate");foreach(var b in rows)Block(w,"otrk",b);});
     }
-    public Library(string root,bool small){
+    public Library(string root,bool small,string label=""){
+        string drive=Path.GetFullPath(root).Substring(0,1).ToUpperInvariant();
         // Only classic exports. Reject oversized catalogs before allocating memory.
         string pdb=Path.Combine(root,@"PIONEER\rekordbox\export.pdb");
         var fi=new FileInfo(pdb);
@@ -127,7 +128,7 @@ internal sealed class Library {
             if(title=="")title=Path.GetFileNameWithoutExtension(path);
             var a=new Audio{Id=id,Tempo=U(p+56),Duration=H(p+84),Size=(uint)U(p+16),Name=title,Artist=who,Key=key,
                 Path=Path.Combine(root,path.Substring(1).Replace('/','\\')),
-                Virtual="Contents/"+Hash.Substring(0,12)+"/"+id+"/"+Safe((String.IsNullOrEmpty(who)?"":who+" - ")+title,100)+ext};
+                Virtual="Contents/"+drive+"/"+Hash.Substring(0,12)+"/"+id+"/"+Safe((String.IsNullOrEmpty(who)?"":who+" - ")+title,100)+ext};
             if(a.Size==0)a.Size=checked((uint)new FileInfo(a.Path).Length);
             if(a.Tempo==0)MissingTempo++;
             if(Songs.Count>=100000)throw new InvalidDataException("Too many tracks.");
@@ -151,7 +152,7 @@ internal sealed class Library {
         }));
         var paths=Songs.ToDictionary(x=>x.Key,x=>Record(w=>Field(w,"ptrk",x.Value.Virtual)));
         const string prefix=@"_Serato_\Subcrates\";
-        string parent=(small?"Preview ":"Seratobox ")+Hash.Substring(0,8);
+        string parent=(small?"Preview ":"Seratobox ")+drive+" "+Safe(String.IsNullOrWhiteSpace(label)?"USB":label,20)+" "+Hash.Substring(0,8);
         Meta.Add(prefix+parent+".crate",Crate(new byte[0][]));
         var resolved=new Dictionary<int,string>{{0,parent}};
         var taken=new HashSet<string>(StringComparer.OrdinalIgnoreCase);

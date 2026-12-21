@@ -61,17 +61,63 @@ class Tests {
         File.WriteAllBytes(Path.Combine(dir.FullName,"export.pdb"),data);
     }
 
+    sealed class FakeVolume : IVolume {
+        public bool Removed {get;set;}
+        public bool Closed;
+        public string Summary { get {return "ok";} }
+        public void Dispose(){Closed=true;}
+    }
+
+    static void TestFleet(){
+        var a=new Key("first",1,"FAT32","DJ");
+        var b=new Key("second",1,"FAT32","DJ");
+        var bad=new Key("bad",3,"EXFAT");
+        uint mask=0x7f;
+        var fleet=new Fleet((key,letter,pid)=>{
+            if(key==bad)throw new IOException("invalid export");
+            return new FakeVolume();
+        });
+        fleet.Update(new[]{a},mask,42);
+        var first=fleet.Slots.Single();
+        string report=fleet.Update(new[]{a,bad,b},mask,42);
+        var second=fleet.Slots.Single(x=>x.Key==b);
+        Check(report.Contains("invalid export") && fleet.Slots.Length==2,"bad export isolated");
+        Check(first.Letter!=second.Letter && fleet.Slots.Contains(first),"hot add with matching labels");
+        fleet.Update(new[]{b,a},mask,42);
+        Check(fleet.Slots.Contains(second) && fleet.Slots.Contains(first),"stable across reorder");
+        fleet.Suspend(first);
+        fleet.Update(new[]{a,b},mask,42);
+        Check(fleet.Slots.Single()==second && ((FakeVolume)first.Volume).Closed,"per-drive disconnect");
+        fleet.Update(new[]{b},mask,42);
+        fleet.Update(new[]{a,b},mask,42);
+        Check(fleet.Slots.Length==2 && fleet.Slots.Contains(second),"reconnect");
+        fleet.Update(new[]{b},mask,42);
+        Check(fleet.Slots.Single()==second && !((FakeVolume)second.Volume).Closed,"neighbor stays mounted");
+        fleet.Update(new[]{a,b},uint.MaxValue,42);
+        Check(fleet.Slots.Single()==second,"letter exhaustion preserves existing drive");
+        var replacement=new Key(b.Root,99,"EXFAT");
+        fleet.Update(new[]{replacement},mask,42);
+        Check(((FakeVolume)second.Volume).Closed && fleet.Slots.Single().Key==replacement,"replacement");
+        var previous=(FakeVolume)fleet.Slots[0].Volume;
+        previous.Removed=true;
+        fleet.Update(new[]{replacement,a},mask,42);
+        Check(previous.Closed && fleet.Slots.Length==2,"read failure recovery");
+        fleet.Update(new Key[0],mask,0);
+        Check(fleet.Slots.Length==0,"client exit");
+    }
+
     static void Run(string temp){
         string one=Path.Combine(temp,"one"),two=Path.Combine(temp,"two");
         var a=new Key(one,11,"FAT32");
         var b=new Key(two,14,"EXFAT");
         Check(Key.Supported(2,"FAT") && Key.Supported(2,"FAT32") && Key.Supported(2,"EXFAT"),"removable formats");
         Check(!Key.Supported(3,"FAT32") && !Key.Supported(2,"NTFS"),"other drives ignored");
-        Check(Key.Select(new[]{a,b})==null,"no classic export");
+        Check(Key.Select(new[]{a,b}).Count==0,"no classic export");
         Fixture(two,"/Contents/demo");
-        Check(Key.Select(new[]{a,b})==b,"second drive");
+        Check(Key.Select(new[]{a,b}).Single()==b,"second drive");
         Fixture(one,"/Contents/demo");
-        Reject(()=>Key.Select(new[]{a,b}),"ambiguous drives");
+        Check(Key.Select(new[]{a,b}).Count==2,"both exports accepted");
+        TestFleet();
         Check(!a.Same(null) && !a.Same(new Key(one,12,"FAT32")) && a.Same(new Key(one,11,"FAT32")),"removal and replacement");
         Check(Key.FreeLetter(1u<<17)=="S:","occupied drive");
         Reject(()=>Key.FreeLetter(uint.MaxValue),"all letters taken");

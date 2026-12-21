@@ -45,26 +45,36 @@ internal static class Program {
 internal sealed class Session:ApplicationContext {
     NotifyIcon tray;
     System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
-    Fsp.FileSystemHost host;
-    MusicDisk disk;
+    readonly Fleet fleet;
     readonly bool preview;
     string current="Seratobox";
-    Key source;
-    uint letters;
-    int lastClient=-1,iteration;
-    bool paused,done;
+    bool paused,done,busy;
     public Session(string[] args){
         if(args.Length>1 || (args.Length==1 && args[0]!="/full"))
             throw new ArgumentException("Expected /full or no arguments.");
         preview=args.Length==0;
+        fleet=new Fleet(CreateVolume);
         {
             tray=new NotifyIcon{Icon=SystemIcons.Application,Text="Seratobox",Visible=true};
             var menu=new ContextMenuStrip();
             menu.Items.Add("État",null,(s,e)=>MessageBox.Show(current,"Seratobox"));
             menu.Items.Add("À propos",null,(s,e)=>MessageBox.Show(
-                "Seratobox 0.1.0-alpha.1\nWinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\nhttps://github.com/winfsp/winfsp","Seratobox"));
-            menu.Items.Add("Déconnecter et suspendre",null,(s,e)=>{paused=true;Unmount();Status("Suspendu. Décharge les pistes avant tout retrait.");});
-            menu.Items.Add("Reprendre / actualiser",null,(s,e)=>{if(host==null){paused=false;lastClient=-1;Tick();}else Status("Décharge les pistes puis suspends avant actualisation.");});
+                "Seratobox 0.1.0-alpha.2\nWinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\nhttps://github.com/winfsp/winfsp","Seratobox"));
+            var disconnect=new ToolStripMenuItem("Déconnecter une clé");
+            menu.Items.Add(disconnect);
+            menu.Opening+=(s,e)=>{
+                while(disconnect.DropDownItems.Count>0)disconnect.DropDownItems[0].Dispose();
+                foreach(var item in fleet.Slots){
+                    var slot=item;
+                    disconnect.DropDownItems.Add(slot.Key.Root+" "+slot.Key.Label+" → "+slot.Letter,null,(sender,ev)=>{
+                        try{fleet.Suspend(slot);Tick();}
+                        catch(Exception ex){Status(ex.Message);}
+                    });
+                }
+                disconnect.Enabled=disconnect.DropDownItems.Count>0;
+            };
+            menu.Items.Add("Suspendre toutes les clés",null,(s,e)=>{paused=true;Tick();});
+            menu.Items.Add("Reprendre",null,(s,e)=>{paused=false;fleet.Resume();Tick();});
             menu.Items.Add("Quitter",null,(s,e)=>Finish());
             tray.ContextMenuStrip=menu;
             tray.DoubleClick+=(s,e)=>MessageBox.Show(current,"Seratobox");
@@ -76,9 +86,10 @@ internal sealed class Session:ApplicationContext {
     }
     void First(object sender,EventArgs e){Application.Idle-=First;Tick();}
     void Status(string text){
+        if(current==text)return;
         current=text;
         if(tray!=null){
-            tray.Text=text.Substring(0,Math.Min(text.Length,60));
+            tray.Text="Seratobox • "+fleet.Slots.Length+" clé(s)";
             tray.ShowBalloonTip(3000,"Seratobox",text,ToolTipIcon.Info);
         }
     }
@@ -116,56 +127,53 @@ internal sealed class Session:ApplicationContext {
         }finally{CloseHandle(snapshot);}
         return 0;
     }
-    void Tick(){
-        if(done)return;
-        try{
-            int client=Client();
-            timer.Interval=client==0?12000:3000;
-            uint now=Key.GetLogicalDrives();
-            if(host!=null){
-                if(!source.Present()||disk.removed||client!=lastClient){
-                    Unmount();lastClient=-1;
-                    Status("Volume retiré. En attente du support Rekordbox et de Serato.");
-                }
-                return;
-            }
-            if(paused || (lastClient==client && letters==now && ++iteration%10!=0))return;
-            letters=now;lastClient=client;
-            if(client==0){
-                if(current!="En attente de Serato DJ Pro.")Status("En attente de Serato DJ Pro.");
-                return;
-            }
-            source=Key.Find();
-            if(source==null){
-                const string waiting="En attente d'une clé Rekordbox compatible.";
-                if(current!=waiting)Status(waiting);
-                return;
-            }
-            string letter=Key.FreeLetter(now);
-            var lib=new Library(source.Root,preview);
-            disk=new MusicDisk(source,lib,client);
-            if(!source.Present()||Client()!=client)throw new IOException("La clé ou Serato a changé.");
-            host=new Fsp.FileSystemHost(disk);
+    sealed class Mounted : IVolume {
+        public MusicDisk Disk;
+        public Fsp.FileSystemHost Host;
+        public bool Removed { get {return Disk.removed;} }
+        public string Summary { get; set; }
+        public void Dispose(){
+            Disk.removed=true;
+            Host.Unmount();
+            Host.Dispose();
+        }
+    }
+
+    IVolume CreateVolume(Key key,string letter,int client){
+        var lib=new Library(key.Root,preview,key.Label);
+        var disk=new MusicDisk(key,lib,client);
+        if(!key.Present() || Client()!=client)throw new IOException("La clé ou Serato a changé.");
+        var host=new Fsp.FileSystemHost(disk);
+        try {
             host.FileSystemName="Seratobox";host.SectorSize=512;host.SectorsPerAllocationUnit=8;
             host.CasePreservedNames=true;host.UnicodeOnDisk=true;
-            host.VolumeCreationTime=disk.stamp;host.VolumeSerialNumber=(uint)disk.stamp;
+            host.VolumeCreationTime=disk.stamp;
+            host.VolumeSerialNumber=((uint)disk.stamp & 0xffffff00u) | key.Root[0];
             int rc=host.Mount(letter,null,false,4);
             if(rc<0)throw new IOException("Montage refusé : "+rc.ToString("X8"));
-            Status(String.Format(letter+(preview?" Aperçu":" Complet")+" • Titres : {0} • Playlists : {1} • BPM absents : {2}",lib.Songs.Count,lib.Lists,lib.MissingTempo));
+            return new Mounted{Disk=disk,Host=host,Summary=String.Format(
+                "{0} • {1} • Titres : {2} • Playlists : {3} • BPM absents : {4}",
+                key.Label,preview?"Aperçu":"Complet",lib.Songs.Count,lib.Lists,lib.MissingTempo)};
+        }catch{host.Dispose();throw;}
+    }
 
-        }catch(Exception e){
-            Unmount();paused=true;
-            Status("En pause. "+e.Message);
-        }
+    void Tick(){
+        if(done || busy)return;
+        busy=true;
+        try{
+            int client=paused?0:Client();
+            timer.Interval=client==0?12000:3000;
+            uint mask=Key.GetLogicalDrives();
+            if(client!=0 && mask==0){Status("Lecture des volumes indisponible.");return;}
+            var keys=client==0?new System.Collections.Generic.List<Key>():Key.Find(mask);
+            string result=fleet.Update(keys,mask,client);
+            Status(paused && fleet.Slots.Length==0?"Toutes les clés sont suspendues.":result);
+        }catch(Exception e){Status(e.Message);}
+        finally{busy=false;}
     }
-    void Unmount(){
-        if(host!=null){
-            host.Unmount();host.Dispose();host=null;
-        }
-        disk=null;
-    }
+
     void Finish(){
-        if(done)return;done=true;timer.Stop();Unmount();if(known!=null)known.Dispose();
+        if(done)return;done=true;timer.Stop();fleet.Update(new Key[0],0,0);if(known!=null)known.Dispose();
         if(tray!=null){tray.Visible=false;tray.Dispose();}
         ExitThread();
     }

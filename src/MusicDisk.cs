@@ -109,7 +109,7 @@ internal sealed class MusicDisk : Fsp.FileSystemBase {
     }
     public readonly ulong stamp=(ulong)DateTime.UtcNow.ToFileTimeUtc();
     public override int GetVolumeInfo(out Fsp.Interop.VolumeInfo v) {
-        v=new Fsp.Interop.VolumeInfo();v.TotalSize=total+1048576;v.FreeSize=0;v.SetVolumeLabel("SERATOBOX");return 0;
+        v=new Fsp.Interop.VolumeInfo();v.TotalSize=total+1048576;v.FreeSize=0;v.SetVolumeLabel("SERATOBOX_"+source.Root[0]);return 0;
     }
     public override int GetSecurityByName(string path,out uint attr,ref byte[] sd) {
         attr=0;Node n;

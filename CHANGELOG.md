@@ -1,7 +1,8 @@
-# 0.1.0-alpha.1 · Unreleased
+# 0.1.0-alpha.2
 
-- Discover one classic export on removable Windows media.
-- Preview up to three tracks, or opt into full playlist conversion.
+- Mount multiple classic USB exports independently. Distinguish duplicate labels.
+- Disconnect a single source from the tray. Report errors per drive.
+- Preview up to three tracks per drive, or opt into full playlist conversion.
 - Serve a read-only virtual volume with a free drive letter.
 - Include synthetic checks and a French tray menu.
 

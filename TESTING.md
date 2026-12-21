@@ -12,7 +12,10 @@ For a separate live test, use a spare export and a disposable Serato profile.
   and unload. Compare original file hashes before and after the session.
 - Try Full only after Preview passes. Compare nested playlists, counts and track
   order. Time the first usable crate separately from the conversion.
-- Test a busy R drive, an ambiguous pair of exports and safe disconnection.
-- Quit and verify the virtual drive disappears. Report only anonymized results.
+- Test a busy R drive, two exports with identical labels and a damaged export.
+  Check the source letters and two distinct virtual letters. Load one deck from
+  each source. Unload the first and disconnect only that source. Confirm playback
+  and seeking still work on the other deck. Reconnect and verify both trees.
+- Quit and verify all virtual drives disappear. Report only anonymized results.
 
 [WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos](https://github.com/winfsp/winfsp)
