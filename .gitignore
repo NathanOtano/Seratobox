@@ -1,0 +1,7 @@
+/out/
+*.user
+*.zip
+*.pdb
+*.exe
+*.dll
+.vs/
